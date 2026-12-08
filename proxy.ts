@@ -1,3 +1,4 @@
+import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 import { parseSetCookie } from 'cookie';
 import { checkSession } from './lib/api/serverApi';
@@ -7,13 +8,14 @@ const publicRoutes = ['/sign-in', '/sign-up'];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const isPrivate = privateRoutes.some((r) => pathname.startsWith(r));
-  const isPublic = publicRoutes.some((r) => pathname.startsWith(r));
+  const isPrivate = privateRoutes.some((route) => pathname.startsWith(route));
+  const isPublic = publicRoutes.some((route) => pathname.startsWith(route));
 
-  let isAuth = Boolean(request.cookies.get('accessToken'));
+  const cookieStore = await cookies();
+  let isAuth = Boolean(cookieStore.get('accessToken')?.value);
   let newCookies: string[] = [];
 
-  if (!isAuth && request.cookies.get('refreshToken')) {
+  if (!isAuth && cookieStore.get('refreshToken')?.value) {
     try {
       const res = await checkSession();
       isAuth = res.data.success;
@@ -23,19 +25,22 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  for (const str of newCookies) {
-    const { name, value } = parseSetCookie(str);
-    if (value) request.cookies.set(name, value);
-  }
+  let response = NextResponse.next();
 
-  let response = NextResponse.next({ request: { headers: request.headers } });
   if (isPrivate && !isAuth) {
     response = NextResponse.redirect(new URL('/sign-in', request.url));
   } else if (isPublic && isAuth) {
-    response = NextResponse.redirect(new URL('/profile', request.url));
+    response = NextResponse.redirect(new URL('/', request.url));
   }
 
-  newCookies.forEach((c) => response.headers.append('set-cookie', c));
+  // Зберігаємо нові кукі з усіма атрибутами (Path, HttpOnly, Max-Age тощо)
+  for (const cookie of newCookies) {
+    const parsed = parseSetCookie(cookie);
+    if (parsed.value) {
+      response.cookies.set(parsed.name, parsed.value, parsed);
+    }
+  }
+
   return response;
 }
 
